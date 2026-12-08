@@ -1,7 +1,7 @@
 // Emotio – service worker: rende l'app installabile e la apre anche senza rete.
 // Pagina e codice vengono presi aggiornati dalla rete quando possibile; avatar e librerie dalla cache (sono grandi e cambiano di rado).
 // Le chiamate allo script Google (altro dominio) non passano mai da qui.
-const CACHE = "emotio-v1.0.3";
+const CACHE = "emotio-v1.0.4";
 const BASE = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
   "js/config.js", "js/backend-google.js", "js/dati.js", "js/corpo3d.js", "js/app.js", "vendor/three.min.js",
   "avatar/avatar.js", "avatar/uomo-corpo.jpg", "avatar/uomo-capelli.png", "avatar/donna-corpo.jpg", "avatar/donna-capelli.png"];

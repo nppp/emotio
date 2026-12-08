@@ -7,6 +7,8 @@
   let gruppi = {}, parti = [], marcatori = [], H = 1.8, L = null, genere = "m", chiave = "", attivo = true;
   let cb = { tocco: () => {}, marcatore: () => {}, pronto: () => {} };
   let lista = [];
+  const RESPIRO = { value: 0 };                       // ampiezza del respiro, aggiornata a ogni fotogramma
+  const fermo = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function bin(b64) { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
 
@@ -23,9 +25,16 @@
       geo.setAttribute("position", new T.BufferAttribute(pos, 3)); geo.setAttribute("uv", new T.BufferAttribute(uv, 2));
       geo.setIndex(new T.BufferAttribute(idx, 1)); geo.computeVertexNormals();
       geo.userData.grp = new Uint8Array(bin(pt.grp));
+      geo.setAttribute("aGrp", new T.BufferAttribute(Float32Array.from(geo.userData.grp), 1));
       const tex = new T.TextureLoader().load(pt.url); tex.encoding = T.sRGBEncoding; tex.anisotropy = 4;
       const mat = pt.hair ? new T.MeshStandardMaterial({ map: tex, roughness: 0.9, transparent: true, alphaTest: 0.35, side: T.DoubleSide })
                           : new T.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0 });
+      // respiro: il petto (e un po' la pancia) si alza e si allarga appena
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uRespiro = RESPIRO;
+        sh.vertexShader = "attribute float aGrp;\nuniform float uRespiro;\n" + sh.vertexShader.replace("#include <begin_vertex>",
+          "#include <begin_vertex>\nfloat wR = (aGrp > 1.5 && aGrp < 2.5) ? 1.0 : ((aGrp > 2.5 && aGrp < 3.5) ? 0.6 : 0.0);\ntransformed += normal * uRespiro * wR + vec3(0.0, uRespiro * 0.45 * wR, 0.0);");
+      };
       const m = new T.Mesh(geo, mat); m.userData.hair = pt.hair; grp.add(m); meshes.push(m);
     });
     gruppi[g] = { grp, meshes, H: d.H, L: punti(meshes, d.H) };
@@ -249,6 +258,12 @@
         const cw = el.clientWidth, ch = el.clientHeight;
         if (cw && ch && (cw !== w || ch !== h)) { w = cw; h = ch; r.setSize(cw, ch, false); cam.aspect = cw / ch; cam.position.z = 4.8; cam.updateProjectionMatrix(); }
         marcatori.forEach(g => g.userData.halo.scale.setScalar(1 + 0.35 * Math.sin(t / 420 + g.userData.fase)));
+        if (!fermo && corpo) {                         // respiro lento (~4,5 s) e un ondeggiare appena percettibile
+          const sec = t / 1000;
+          RESPIRO.value = 0.0042 * (0.5 - 0.5 * Math.cos(sec * 2 * Math.PI / 4.5));
+          corpo.rotation.z = 0.006 * Math.sin(sec * 2 * Math.PI / 9);
+          corpo.rotation.y = 0.018 * Math.sin(sec * 2 * Math.PI / 13);
+        }
         r.render(scena, cam);
       };
       requestAnimationFrame(ciclo);
