@@ -4,7 +4,7 @@
 (function () {
   const INT_COL = ["#8FB59A", "#D8C06A", "#F0A35E", "#EE7A4F", "#E0504A"];
   let T, r, scena, cam, rig, corpo, el;
-  let gruppi = {}, parti = [], marcatori = [], H = 1.8, genere = "m", chiave = "", attivo = true;
+  let gruppi = {}, parti = [], marcatori = [], H = 1.8, L = null, genere = "m", chiave = "", attivo = true;
   let cb = { tocco: () => {}, marcatore: () => {}, pronto: () => {} };
   let lista = [];
 
@@ -28,7 +28,7 @@
                           : new T.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0 });
       const m = new T.Mesh(geo, mat); m.userData.hair = pt.hair; grp.add(m); meshes.push(m);
     });
-    gruppi[g] = { grp, meshes, H: d.H };
+    gruppi[g] = { grp, meshes, H: d.H, L: punti(meshes, d.H) };
     return gruppi[g];
   }
 
@@ -37,33 +37,123 @@
     while (corpo.children.length) corpo.remove(corpo.children[0]);
     marcatori = []; chiave = "";
     const G = gruppoAvatar(genere === "f" ? "f" : "m");
-    corpo.add(G.grp); parti = G.meshes; H = G.H; corpo.position.y = -H / 2;
+    corpo.add(G.grp); parti = G.meshes; H = G.H; L = G.L; corpo.position.y = -H / 2;
     aggiornaMarcatori(); cb.pronto();
   }
 
+  // Punti di riferimento del corpo, misurati sul modello: naso, gomiti, polsi, ginocchia, caviglie e larghezza del busto a ogni altezza.
+  function punti(meshes, H) {
+    const G = window.EMOTIO_BODIES.groups, idx = (n) => G.indexOf(n);
+    const maxY = {}, busto = new Set(["Chest", "Spine1", "Spine", "Hips"].map(idx));
+    const larg = new Float32Array(120);          // mezza larghezza del busto per fasce di 2 cm
+    let naso = { y: 0.91 * H, z: 0 };
+    meshes.forEach(m => {
+      const pos = m.geometry.attributes.position.array, grp = m.geometry.userData.grp;
+      for (let i = 0; i < grp.length; i++) {
+        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2], g = grp[i];
+        if (!(g in maxY) || y > maxY[g]) maxY[g] = y;
+        if (busto.has(g)) { const k = Math.floor(y / 0.02); if (k >= 0 && k < 120) larg[k] = Math.max(larg[k], Math.abs(x)); }
+        if (g === idx("Head") && !m.userData.hair && y > 0.86 * H && y < 0.95 * H && z > naso.z) naso = { y, z };
+      }
+    });
+    const my = (n) => Math.max(maxY[idx("L" + n)] || 0, maxY[idx("R" + n)] || 0);
+    return { naso, gomito: my("ForeArm"), polso: my("Hand"), ginocchio: my("Leg"), caviglia: my("Foot"), larg };
+  }
+
   function zona(g, p, n, capelli) {
-    const y = p.y, davanti = n.z >= 0;
-    if (capelli) return "Testa";
-    if (g === "Head" || g === "Neck") {
-      if (y < 0.872 * H) return davanti ? "Gola" : "Collo";
-      if (n.y > 0.75) return "Testa";
-      if (!davanti) return "Nuca";
-      if (Math.abs(n.x) > 0.75 && Math.abs(p.x) > 0.055) return "Orecchio " + (p.x > 0 ? "sinistro" : "destro");
-      if (y < 0.902 * H) return "Bocca";
-      return y > 0.935 * H ? "Fronte" : "Viso";
+    const y = p.y, x = p.x, ax = Math.abs(x), r = y / H;
+    const sin = x > 0;                                  // il lato sinistro del personaggio è a +x
+    const sF = sin ? "sinistra" : "destra", sM = sin ? "sinistro" : "destro", sFP = sin ? "sinistre" : "destre";
+    const davanti = n.z > 0.35, dietro = n.z < -0.35;
+    const fuori = n.x * (sin ? 1 : -1);                 // >0: la superficie guarda verso l'esterno del corpo
+    // testa e collo
+    if (capelli || g === "Head" || g === "Neck") {
+      const dy = y - L.naso.y;
+      if (capelli) return n.y > 0.6 ? "Testa" : dietro ? (dy < 0.05 ? "Nuca" : "Testa (dietro)") : davanti ? "Fronte" : "Tempia " + sF;
+      if (dy < -0.085) return davanti ? "Gola" : dietro ? "Cervicale" : "Collo lato " + sM;
+      if (n.y > 0.7 || dy > 0.12) return "Testa";
+      if (dietro) return "Nuca";
+      if (ax > 0.058 && Math.abs(n.x) > 0.55) return "Orecchio " + sM;
+      if (dy > 0.05) return ax > 0.038 ? "Tempia " + sF : "Fronte";
+      if (dy > 0.018) return ax < 0.014 ? "Tra gli occhi" : ax < 0.048 ? "Occhio " + sM : "Tempia " + sF;
+      if (dy > -0.012) return ax < 0.017 ? "Naso" : "Guancia " + sF;
+      if (dy > -0.045) return ax < 0.03 ? "Bocca" : "Guancia " + sF;
+      return ax < 0.024 ? "Mento" : "Mascella " + sF;
     }
-    if (g === "Chest") return davanti ? "Petto" : "Schiena alta";
-    if (g === "Spine1") return davanti ? "Stomaco" : "Schiena";
-    if (g === "Spine") return davanti ? "Pancia" : "Zona lombare";
-    if (g === "Hips") return davanti ? (y > 0.56 * H ? "Pancia" : "Bacino") : "Glutei";
-    const L = g[0] === "L", sF = L ? "sinistra" : "destra", sM = L ? "sinistro" : "destro", k = g.slice(1);
-    if (k === "Shoulder") return "Spalla " + sF;
-    if (k === "Arm") return "Braccio " + sM;
-    if (k === "ForeArm") return "Avambraccio " + sM;
-    if (k === "Hand") return "Mano " + sF;
-    if (k === "UpLeg") return y < 0.31 * H ? "Ginocchio " + sM : "Coscia " + sF;
-    if (k === "Leg") return y > 0.255 * H ? "Ginocchio " + sM : (davanti ? "Gamba " + sF : "Polpaccio " + sM);
+
+    // busto: fasce in altezza × centro/lati × davanti/dietro/fianco
+    if (g === "Chest" || g === "Spine1" || g === "Spine" || g === "Hips" || (g.slice(1) === "Shoulder" && davanti && r < 0.83)) {
+      const k = Math.min(119, Math.max(0, Math.floor(y / 0.02)));
+      const hw = Math.max(L.larg[k], 0.08), rx = ax / hw;
+      if (!davanti && !dietro) {
+        if (r >= 0.80) return "Spalla " + sF;
+        if (r >= 0.765) return "Ascella " + sF;
+        if (r >= 0.66) return "Costato " + sM;
+        if (r >= 0.55) return "Fianco " + sM;
+        return "Anca " + sF;
+      }
+      if (davanti) {
+        if (r >= 0.80) return rx < 0.2 ? "Base del collo" : "Clavicola " + sF;
+        if (r >= 0.70) return rx < 0.17 ? "Sterno" : "Petto " + sM;
+        if (r >= 0.655) return rx < 0.32 ? "Bocca dello stomaco" : "Costole " + sFP;
+        if (r >= 0.615) return rx < 0.3 ? "Stomaco" : rx < 0.7 ? "Pancia lato " + sM : "Fianco " + sM;
+        if (r >= 0.575) return rx < 0.3 ? "Ombelico" : rx < 0.7 ? "Pancia lato " + sM : "Fianco " + sM;
+        if (r >= 0.53) return rx < 0.3 ? "Basso ventre" : "Anca " + sF;
+        return rx < 0.28 ? "Pube" : "Inguine " + sM;
+      }
+      if (r >= 0.80) return rx < 0.2 ? "Base del collo (dietro)" : "Trapezio " + sM;
+      if (r >= 0.70) return rx < 0.17 ? "Tra le scapole" : "Scapola " + sF;
+      if (r >= 0.62) return rx < 0.18 ? "Centro della schiena" : "Schiena lato " + sM;
+      if (r >= 0.55) return rx < 0.22 ? "Zona lombare" : "Lombare " + sM;
+      if (r >= 0.50) return rx < 0.2 ? "Osso sacro" : "Gluteo " + sM;
+      return "Gluteo " + sM;
+    }
+
+    const k2 = g.slice(1);
+    if (k2 === "Shoulder") return "Spalla " + sF;
+    if (k2 === "Arm") {
+      if (y > L.gomito + 0.25) return "Spalla " + sF;
+      if (Math.abs(y - L.gomito) < 0.035) return davanti ? "Piega del gomito " + sM : "Gomito " + sM;
+      if (fuori > 0.6) return "Braccio " + sM + " (esterno)";
+      if (fuori < -0.6) return "Interno braccio " + sM;
+      return n.z >= 0 ? "Bicipite " + sM : "Tricipite " + sM;
+    }
+    if (k2 === "ForeArm") {
+      if (Math.abs(y - L.gomito) < 0.035) return davanti ? "Piega del gomito " + sM : "Gomito " + sM;
+      if (y < L.polso + 0.03) return "Polso " + sM;
+      return "Avambraccio " + sM;
+    }
+    if (k2 === "Hand") {
+      if (y > L.polso - 0.02) return "Polso " + sM;
+      if (y < L.polso - 0.095) return "Dita mano " + sF;
+      return fuori < -0.3 || n.z < -0.4 ? "Palmo " + sM : "Dorso mano " + sF;
+    }
+    if (k2 === "UpLeg") {
+      if (y < L.ginocchio + 0.06) return dietro ? "Dietro al ginocchio " + sM : "Ginocchio " + sM;
+      if (r > 0.46 && davanti && fuori < 0.3) return "Inguine " + sM;
+      if (fuori < -0.5) return "Interno coscia " + sF;
+      if (fuori > 0.6) return "Coscia " + sF + " (esterno)";
+      return dietro ? "Retro coscia " + sF : "Coscia " + sF;
+    }
+    if (k2 === "Leg") {
+      if (y > L.ginocchio - 0.05) return dietro ? "Dietro al ginocchio " + sM : "Ginocchio " + sM;
+      if (y < L.caviglia + 0.04) return "Caviglia " + sF;
+      return dietro ? "Polpaccio " + sM : davanti ? "Stinco " + sM : "Gamba " + sF;
+    }
+    if (n.y < -0.75) return "Pianta del piede " + sM;
+    if (p.z < -0.02 && dietro) return "Tallone " + sM;
+    if (y > L.caviglia - 0.03) return "Caviglia " + sF;
     return "Piede " + sM;
+  }
+
+  // per i test: tocca il corpo nel punto (x, y) visto da davanti (lato=1) o da dietro (lato=-1)
+  function provaZona(x, y, lato) {
+    const ray = new T.Raycaster(new T.Vector3(x, y - H / 2, 3 * lato), new T.Vector3(0, 0, -lato));
+    rig.quaternion.identity(); rig.updateMatrixWorld(true);
+    const h = ray.intersectObjects(parti, false)[0]; if (!h) return null;
+    const lp = corpo.worldToLocal(h.point.clone());
+    const ln = h.face.normal.clone().applyMatrix3(new T.Matrix3().getNormalMatrix(h.object.matrixWorld)).normalize();
+    return zona(window.EMOTIO_BODIES.groups[h.object.geometry.userData.grp[h.face.a]], lp, ln, h.object.userData.hair);
   }
 
   function aggiornaMarcatori() {
@@ -171,6 +261,8 @@
     attiva(si) { attivo = !!si; },
     gira() { if (rig) ruota(Math.PI / 0.009, 0, 0); },
     reimposta() { if (rig) { rig.quaternion.identity(); cam.position.z = 4.8; } },
-    colori: INT_COL
+    colori: INT_COL,
+    provaZona: (x, y, lato) => provaZona(x, y, lato || 1),
+    altezza: () => H
   };
 })();
